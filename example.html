@@ -2,7 +2,6 @@
 <html>
 <head>
 <title>XMLtoJSON example</title>
-<script src='XMLtoJSON.js'></script>
 <style>
 	* {
 		font-family: sans-serif;
@@ -35,24 +34,24 @@
 		font-size: 1.2em;
 	}
 </style>
-<script type="text/javascript">
-	function getThatJson () {
-		var xml_in = '' + document.getElementById('xml').value;
+<script type="module">
+	import { XMLtoJSON } from './XMLtoJSON.js';
 
-		try{
-			var result = XMLtoJSON(xml_in);
-			result = JSON.stringify(result, undefined, ' ');
-			result = result.replace(/\n/g, '\r\n');
-			document.getElementById('json').value = result;
-		} catch (error){
-			console.error(error.message);
+	const xml = document.getElementById('xml');
+	const json = document.getElementById('json');
+	document.getElementById('convert').addEventListener('click', () => {
+		try {
+			json.value = JSON.stringify(XMLtoJSON(xml.value), null, ' ');
+		} catch (error) {
+			if (!(error instanceof SyntaxError)) throw error;
+			json.value = error.message;
 		}
-	}
+	});
 </script>
 </head>
 <body>
 	<h1>XMLtoJSON</h1>
-	Throw some XML in the left box and hit &emsp; <input type='button' value='GO' onclick='getThatJson()'>
+	Throw some XML in the left box and hit &emsp; <input type='button' value='GO' id='convert'>
 	<br>
 	<table>
 	<tr><td>

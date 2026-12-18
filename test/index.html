@@ -1,0 +1,130 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>XMLtoJSON tests</title>
+<h1>XMLtoJSON tests</h1>
+<pre id="results">Running...</pre>
+<button id="benchmark">Run benchmarks</button>
+<pre id="timings"></pre>
+<script type="module">
+	import { XMLtoJSON } from '../XMLtoJSON.js';
+	import { benchmark } from './benchmark.js';
+
+	const results = document.getElementById('results');
+	const failures = [];
+	let passed = 0;
+
+	function test(name, run) {
+		try {
+			run();
+			passed++;
+		} catch (error) {
+			failures.push(`${name}: ${error.message}`);
+			console.error(name, error);
+		}
+	}
+
+	function equal(actual, expected) {
+		if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+			throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+		}
+	}
+
+	function expectSyntaxError(xml) {
+		try {
+			XMLtoJSON(xml);
+		} catch (error) {
+			if (error instanceof SyntaxError && error.message.trim()) return error.message;
+			throw error;
+		}
+		throw new Error('Expected a SyntaxError');
+	}
+
+	for (const xml of ['', '<r>', '<r><a></r>', '<p:r/>', '<a/><b/>',
+		'<svg xmlns="http://www.w3.org/2000/svg"><a></svg>']) {
+		test(`Malformed XML: ${xml}`, () => expectSyntaxError(xml));
+	}
+
+	test('Diagnostics do not come from user content', () => {
+		const message = expectSyntaxError('<r><div>ok</div><a></r>');
+		if (message === 'ok') throw new Error('Reported a user div as an error');
+	});
+
+	test('Valid parsererror names', () => {
+		const xml = '<r><parsererror/><div>ok</div><parserError/></r>';
+		equal(XMLtoJSON(xml).content.map(node => node.name), ['parsererror', 'div', 'parserError']);
+		equal(XMLtoJSON('<parsererror/>').name, 'parsererror');
+		equal(XMLtoJSON('<r><parsererror xmlns="http://www.w3.org/1999/xhtml"/></r>').content[0].name, 'parsererror');
+	});
+
+	test('Missing parser', () => {
+		const parser = globalThis.DOMParser;
+		try {
+			globalThis.DOMParser = undefined;
+			equal(expectSyntaxError('<r/>'), 'No XML document parser found.');
+		} finally {
+			globalThis.DOMParser = parser;
+		}
+	});
+
+	test('Empty and whitespace-only elements', () => {
+		equal(XMLtoJSON('<r><a/><b></b><c>  </c></r>').content.map(node => node.content), ['', '', []]);
+	});
+
+	test('Mixed content and node kinds', () => {
+		const xml = '<r> One <b>two</b> three <!-- note --><![CDATA[ a\nb ]]><?note test?></r>';
+		equal(XMLtoJSON(xml).content, [
+			'One', { name: 'b', attributes: {}, content: ['two'] }, 'three', '<!-- note -->',
+			{ name: '#cdata-section', attributes: {}, content: 'ab' },
+			{ name: 'note', attributes: {}, content: 'test' },
+		]);
+	});
+
+	test('Qualified names, Unicode and entities', () => {
+		equal(XMLtoJSON('<r xmlns:p="urn:ex"><p:a p:x="&amp;">&#x1F600;</p:a></r>'), {
+			name: 'r', attributes: { 'xmlns:p': 'urn:ex' },
+			content: [{ name: 'p:a', attributes: { 'p:x': '&' }, content: ['\u{1F600}'] }],
+		});
+	});
+
+	const value = '&#9; a&#13;&#10;b&#9;c &#10;';
+	for (const [whitespace, newlines, tabs, expected] of [
+		[true,  true,  true,  'abc'],
+		[true,  true,  false, 'ab\tc'],
+		[true,  false, true,  'a\r\nbc'],
+		[true,  false, false, 'a\r\nb\tc'],
+		[false, true,  true,  ' abc '],
+		[false, true,  false, '\t ab\tc '],
+		[false, false, true,  ' a\r\nbc \n'],
+		[false, false, false, '\t a\r\nb\tc \n'],
+	]) {
+		test(`Trim whitespace=${whitespace}, newlines=${newlines}, tabs=${tabs}`, () => {
+			const tag = XMLtoJSON(`<r x="${value}">${value}</r>`, {
+				trimWhitespace: whitespace, trimNewlines: newlines, trimTabs: tabs,
+			});
+			equal(tag.attributes.x, expected);
+			equal(tag.content, [expected]);
+		});
+	}
+
+	test('Preserve mixed-content boundaries', () => {
+		const tag = XMLtoJSON('<r>One <b/> two</r>', { trimWhitespace: false });
+		equal(tag.content, ['One ', { name: 'b', attributes: {}, content: '' }, ' two']);
+	});
+
+	test('Long internal spaces', () => {
+		const text = 'a' + ' '.repeat(16000) + 'b';
+		equal(XMLtoJSON(`<r> ${text} </r>`).content, [text]);
+	});
+
+	test('Deep and wide documents', () => {
+		let tag = XMLtoJSON('<a>'.repeat(128) + '<b/>'.repeat(1000) + '</a>'.repeat(128));
+		for (let i = 1; i < 128; i++) tag = tag.content[0];
+		equal(tag.content.length, 1000);
+		equal(tag.content[999], { name: 'b', attributes: {}, content: '' });
+	});
+
+	results.textContent = [`${passed} passed, ${failures.length} failed`, ...failures].join('\n');
+	document.getElementById('benchmark').onclick = () => {
+		document.getElementById('timings').textContent = benchmark().join('\n');
+	};
+</script>

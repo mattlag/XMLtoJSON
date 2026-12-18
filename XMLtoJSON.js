@@ -1,118 +1,100 @@
+/*!
+ * XMLtoJSON v2.1.0
+ * Author: Matthew LaGrandeur
+ * https://github.com/mattlag/XMLtoJSON
+ * License: GNU General Public License v3.0 (GPL-3.0)
+ */
+
 /**
- * XML to JSON does exactly what it sounds like.
- * Feed it an XML string, and it converts the data
- * to JSON format.
- * @param {String} inputXML - XML data
- * @param {Object} trimOptions - How to handle whitespace, newlines, and tabs
- * @return {Object} - Javascript object
+ * @typedef {Object} XMLTag
+ * @property {string} name Qualified node name.
+ * @property {Record<string, string>} attributes
+ * @property {string | Array<string | XMLTag>} content
+ */
+
+/**
+ * Convert the document element of an XML string to a JavaScript object.
+ * @param {string} [inputXML='']
+ * @param {Object} [trimOptions]
+ * @param {boolean} [trimOptions.trimWhitespace=true] Strip all outer whitespace first.
+ * @param {boolean} [trimOptions.trimNewlines=true] Remove carriage returns and line feeds.
+ * @param {boolean} [trimOptions.trimTabs=true] Remove tabs.
+ * @returns {XMLTag}
+ * @throws {SyntaxError} If XML parsing fails or DOMParser is unavailable.
  */
 export function XMLtoJSON(inputXML = '', trimOptions = {}) {
-	const console_debug = false;
-	// log('XMLtoJSON - start');
-	// log(inputXML);
-	const trimWhitespace = trimOptions.trimWhitespace || true;
-	const trimNewlines = trimOptions.trimNewlines || true;
-	const trimTabs = trimOptions.trimTabs || true;
-	let XMLdoc;
-	let XMLerror;
-
-	if (typeof window.DOMParser !== 'undefined') {
-		XMLdoc = new window.DOMParser().parseFromString(inputXML, 'text/xml');
-	} else if (
-		typeof window.ActiveXObject !== 'undefined' &&
-		new window.ActiveXObject('Microsoft.XMLDOM')
-	) {
-		XMLdoc = new window.ActiveXObject('Microsoft.XMLDOM');
-		XMLdoc.async = 'false';
-		XMLdoc.loadXML(inputXML);
-	} else {
-		console.warn('No XML document parser found.');
-		XMLerror = new SyntaxError('No XML document parser found.');
-		throw XMLerror;
+	if (typeof DOMParser === 'undefined') {
+		throw new SyntaxError('No XML document parser found.');
 	}
 
-	const error = XMLdoc.getElementsByTagName('parsererror');
-	if (error.length) {
-		const message = XMLdoc.getElementsByTagName('div')[0].innerHTML;
-		XMLerror = new SyntaxError(trim(message));
-		throw XMLerror;
-	}
+	const xmlDoc = new DOMParser().parseFromString(inputXML, 'text/xml');
+	const root = xmlDoc.documentElement;
+	if (!root) throw new SyntaxError('XML document has no root element.');
+	checkParseError(root);
 
-	const result = {
-		name: XMLdoc.documentElement.nodeName,
-		attributes: tag_getAttributes(XMLdoc.documentElement.attributes),
-		content: tag_getContent(XMLdoc.documentElement),
-	};
-	// log(result);
-	// log('XMLtoJSON - end');
-	return result;
+	const { trimWhitespace = true, trimNewlines = true, trimTabs = true } = trimOptions;
+	let remove;
+	if (trimNewlines && trimTabs) remove = /[\r\n\t]/g;
+	else if (trimNewlines) remove = /[\r\n]/g;
+	else if (trimTabs) remove = /\t/g;
 
-	function tag_getContent(parent) {
-		const kids = parent.childNodes;
-		// log(`\ntag_getContent - ${parent.nodeName}`);
-		// log(kids);
-
-		if (kids.length === 0) return trim(parent.nodeValue);
-
-		const result = [];
-		let tagResult;
-		let tagContent;
-		let tagAttributes;
-
-		for (const node of kids) {
-			tagResult = {};
-			tagContent = tag_getContent(node);
-			tagAttributes = tag_getAttributes(node.attributes);
-
-			if (node.nodeName === '#text' && JSON.stringify(tagAttributes) === '{}') {
-				tagResult = trim(tagContent);
-			} else if (
-				node.nodeName === '#comment' &&
-				JSON.stringify(tagAttributes) === '{}'
-			) {
-				tagResult = `<!-- ${trim(tagContent)} -->`;
-			} else {
-				tagResult.name = node.nodeName;
-				tagResult.attributes = tagAttributes;
-				tagResult.content = tagContent;
-			}
-
-			if (tagResult !== '') result.push(tagResult);
-		}
-
-		// log(`tag_getContent - ${parent.nodeName} \n`);
-		return result;
-	}
-
-	function tag_getAttributes(attributes) {
-		if (!attributes || !attributes.length) return {};
-
-		// log('\ntag_getAttributes');
-		// log(attributes);
-
-		const result = {};
-
-		for (const attribute of attributes) {
-			// log(`\t${attribute.name} : ${attribute.value}`);
-			result[attribute.name] = trim(attribute.value);
-		}
-
-		// log('tag_getAttributes\n');
-		return result;
-	}
+	return convert(root);
 
 	function trim(text) {
-		try {
-			if (trimWhitespace) text = text.replace(/^\s+|\s+$/g, '');
-			if (trimNewlines) text = text.replace(/(\r\n|\n|\r)/gm, '');
-			if (trimTabs) text = text.replace(/\t/gm, '');
-			return text;
-		} catch (e) {
-			return '';
-		}
+		if (trimWhitespace) text = text.trim();
+		return remove ? text.replace(remove, '') : text;
 	}
 
-	function log(text) {
-		if (console_debug) console.log(text);
+	function convert(node) {
+		const attributes = {};
+		if (node.attributes) {
+			for (const attribute of node.attributes) {
+				attributes[attribute.name] = trim(attribute.value);
+			}
+		}
+
+		if (!node.firstChild) {
+			const content = node.nodeValue === null ? '' : trim(node.nodeValue);
+			return { name: node.nodeName, attributes, content };
+		}
+
+		const content = [];
+		for (let child = node.firstChild; child; child = child.nextSibling) {
+			if (child.nodeType === 3) { // Text
+				const value = trim(child.nodeValue);
+				if (value !== '') content.push(value);
+			} else if (child.nodeType === 8) { // Comment
+				content.push(`<!-- ${trim(child.nodeValue)} -->`);
+			} else {
+				content.push(convert(child));
+			}
+		}
+		return { name: node.nodeName, attributes, content };
+	}
+}
+
+function checkParseError(root) {
+	// Firefox replaces the document with a parsererror and its source excerpt.
+	if (
+		root.localName === 'parsererror' &&
+		root.namespaceURI === 'http://www.mozilla.org/newlayout/xml/parsererror.xml' &&
+		root.firstElementChild?.localName === 'sourcetext'
+	) {
+		throw new SyntaxError(root.textContent.trim() || 'Invalid XML.');
+	}
+
+	// Chromium and WebKit prepend a diagnostic to the root or an XHTML wrapper.
+	const xhtml = 'http://www.w3.org/1999/xhtml';
+	let error = root.firstElementChild;
+	if (root.namespaceURI === xhtml && root.localName === 'html') {
+		if (error?.localName === 'head') error = error.nextElementSibling;
+		if (error?.localName === 'body') error = error.firstElementChild;
+	}
+	if (error?.localName === 'parsererror' && error.namespaceURI === xhtml) {
+		const heading = error.firstElementChild;
+		const details = heading?.nextElementSibling;
+		if (heading?.localName === 'h3' && details?.localName === 'div') {
+			throw new SyntaxError(details.textContent.trim() || 'Invalid XML.');
+		}
 	}
 }

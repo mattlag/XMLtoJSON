@@ -1,5 +1,7 @@
 # .npmignore
 # Ignore development and config files
+.github/
 README.md
 LICENSE-gpl-3.0.txt
 example.html
+test/

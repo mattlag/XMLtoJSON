@@ -1,13 +1,12 @@
 {
   "name": "@mattlag/xmltojson",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Convert XML to JSON in JavaScript.",
+  "type": "module",
   "main": "XMLtoJSON.js",
-  "scripts": {
-  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/mattlag/XMLtoJSON.git"
+    "url": "git+https://github.com/mattlag/XMLtoJSON.git"
   },
   "keywords": [
     "xml",

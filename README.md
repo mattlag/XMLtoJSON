@@ -4,6 +4,11 @@ I know there are probably 13.5 Million of these already, but I wanted to do one 
 
 ## How to use
 
+XMLtoJSON is a dependency-free ES module. It requires a global `DOMParser`, as
+provided by modern browsers. Installing the npm package does not add a parser
+to Node.js. The return value is a JavaScript object; use `JSON.stringify` if
+you need a JSON string.
+
 #### 1. Use locally (direct .js import)
 
 If you have the XMLtoJSON.js file locally, you can import and use it as an ES module:
@@ -39,47 +44,73 @@ console.log(result);
 
 #### Optional trim argument
 
-The `XMLtoJSON` function accepts a second argument, `trimOptions`, which lets you control how whitespace, newlines, and tabs are handled in the parsed output. This is useful for cleaning up text content from XML nodes.
+The second argument, `trimOptions`, applies to text, attribute values, comments,
+CDATA, and processing instruction data. All options default to `true`.
 
-**Available options:**
-- `trimWhitespace` (default: true): Remove leading and trailing spaces from text.
-- `trimNewlines` (default: true): Remove all newline characters (\n, \r).
-- `trimTabs` (default: true): Remove all tab characters (\t).
+- `trimWhitespace`: Remove all leading and trailing whitespace **first**, including tabs and newlines, even if the other options are disabled.
+- `trimNewlines`: Remove remaining line breaks (`\n`, `\r`).
+- `trimTabs`: Remove remaining tabs (`\t`).
 
-If you omit `trimOptions`, all three are enabled by default.
+To keep spaces around inline elements and preserve whitespace as supplied by the DOM:
 
-## Resulting xml_tag data structure
-
-```javascript
-{
-    name : 'xml_tag_name',
-    attributes : {
-        'xml_attribute_name1' : 'XML Attribute value1',
-        'xml_attribute_name2' : 'XML Attribute value2',
-        'xml_attribute_name3' : 'XML Attribute value3',
-        ...
-    },
-    content : [
-        { xml_tags },
-        { xml_tags },
-        ...,
-        'text content'
-    ]
-}
+```js
+const result = XMLtoJSON('<p>Hello <b>there</b> friend!</p>', {
+    trimWhitespace: false,
+    trimNewlines: false,
+    trimTabs: false,
+});
+// result.content:
+// ['Hello ', { name: 'b', attributes: {}, content: ['there'] }, ' friend!']
 ```
 
-A proper JavaScript SyntaxError will be thrown if the XML is not properly formatted.
+The XML parser itself normalizes some whitespace and resolves character references
+before conversion. `xml:space` is kept as an attribute, not interpreted as a trim option.
 
-## Things to consider
+## Result structure
 
-XMLtoJSON is really focused on data, and not so much the metadata. So I did this:
+The result represents the root element. Each element has a qualified `name`,
+an `attributes` object, and `content`. Namespace prefixes and `xmlns` declarations
+are retained. The XML declaration and nodes outside the root are not returned.
 
-- All comments are ignored &lt;!-- stuff like this --&gt;
-- All declarations are ignored, stuff like &lt;?xml version="1.0" encoding="UTF-8"?>
-- All CDATA sections are ignored, stuff like &lt;![CDATA[&lt;greeting&gt;Hello, world!&lt;/greeting&gt;]]&gt;
-- Newline and Tab characters, like \r \n \t, are blindly removed from everywhere
+- An element with no children (`<r/>` or `<r></r>`) has `content: ''`.
+- Otherwise, `content` is an ordered array of strings and child objects. Empty
+  text strings are omitted, so `<r>  </r>` has `content: []` by default.
+- Comments are strings such as `'<!-- note -->'`.
+- CDATA and processing instructions are objects with string `content`, empty
+  `attributes`, and the name `#cdata-section` or the instruction target, respectively.
 
+## Errors
 
+`XMLtoJSON` throws a `SyntaxError` if `DOMParser` is unavailable, the document
+has no root, or the browser returns a recognized XML parse error. Diagnostic
+wording and error documents vary by browser. An ordinary `<parsererror/>`
+is valid data, but XML that exactly mimics a browser's error document can be
+indistinguishable from a parsing failure.
+
+## Running the example and tests
+
+Serve this directory over HTTP (for example, `python -m http.server 8000 --bind 127.0.0.1`).
+Open [the example](http://127.0.0.1:8000/example.html) or
+[the regression tests](http://127.0.0.1:8000/test/). The tests run on page load.
+**Run benchmarks** measures conversion including DOM parsing, with three warm-ups
+and eleven timed runs per input. Timings are informational and do not determine
+whether tests pass.
+
+## Publishing to npm
+
+The [publish workflow](.github/workflows/publish.yml) publishes stable GitHub
+releases to npm's `latest` tag. Pushes, tags alone, drafts, and prereleases do
+not publish the package.
+
+Once the workflow is on the default branch, configure a GitHub Actions
+[trusted publisher](https://docs.npmjs.com/trusted-publishers/) in the npm
+settings for `@mattlag/xmltojson`. Use owner `mattlag`, repository `XMLtoJSON`,
+and workflow filename `publish.yml`. Leave the environment blank and allow
+`npm publish`. No npm token is needed.
+
+For each release, commit the new stable version in `package.json`, then publish
+a GitHub release from that commit with the matching `v`-prefixed tag (for
+example, `v2.1.0` for `2.1.0`). The workflow rejects mismatched tags.
 
 # License & Copyright
 
